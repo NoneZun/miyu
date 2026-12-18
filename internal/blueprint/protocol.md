@@ -1266,6 +1266,30 @@
 8. 删了的：不在 `session.list` 里；再对它发命令、订阅、改标题、再删，都是 `session_not_found`；订阅着它的头收到 `resync`（它停了），重新订阅时是没有这个会话。重发的造会话不再交回它。
 9. 子会话向上交的回报、派子代理，碰上删了的会话：父会话没了的回报丢掉（`agents.md` 第二条第 5 条）；父会话已经不在会话表里的，不再造子会话（「会话表」第 7 条）。
 
+**`session.restore`**（`store.md` 第 12 条，只给人的头）
+
+| 参数 | 类型 | 说明 |
+|---|---|---|
+| `session` | 字符串，必写 | 要恢复的会话编号 |
+
+回应：`{"session", "restored"}`（`restored` 是本次整组恢复的会话编号列表，主会话在前、子孙在后）。会话表拿着锁办完：在阻塞线程里调 `trash::restore`，回收处里没有的回 `session_not_found`，`sessions/` 里已有同编号目录（含子孙冲突）的整组拒绝并回 `session_exists`。恢复成功后为每个恢复的会话推送 `listing.changed` 并在后台接回回合检索库。
+
+**`trash.list`**（`store.md` 第 12 条，只给人的头，后台答）
+
+参数：`{}`。回应：`{"sessions": [...]}`，按 `deleted_at` 倒序，每项必带 `session`、`deleted_at`、`bytes`，日志读得出的附带 `parent`、`title`（或无标题时的 `preview`）、`cwd`、`persona`、`last_active`。
+
+**`trash.purge`**（`store.md` 第 12 条，只给人的头，后台答）
+
+| 参数 | 类型 | 说明 |
+|---|---|---|
+| `session` | 字符串，必写 | 要彻底删除的会话编号 |
+
+回应：`{"removed", "sessions"}`。按最深子会话到父会话的顺序先留用量底再删目录；本来就不在回收处的幂等返回 `removed: 0`、`sessions: []`。
+
+**`trash.clear`**（`store.md` 第 12 条，只给人的头，后台答）
+
+参数：`{}`。回应：`{"removed", "failed"}`（`failed` 是 `[{"session", "error"}]`）。复用 `trash::purge(root, now, 0)`，先留用量底再删目录，读不出 `deleted_at` 或删不掉的留着并如实记入 `failed`。
+
 **`view.page`**（施工 9-6 下，2026-10-08 形状和终端界面、网页的会话对过）
 
 | 参数 | 类型 | 说明 |
@@ -2073,3 +2097,7 @@ JSON-RPC 自己的几种照它的标准码；Miyu 的一律 `-32010`，原因写
 - 消息结构只在 Rust 类型里定义一次，生成 JSON Schema 和 TypeScript 类型（第二节）。
 - 会话空闲一段时间后 actor 退出（`07-存储.md` 第七节）。
 - 视图流的会话状态（第五节，M8）里也带限额，字段只加不改。
+| `session.restore` | 从回收处恢复会话（连同回收处里的子孙会话），移回 `sessions/` |
+| `trash.list` | 列出回收处里的会话（按 `deleted_at` 倒序，带摘要与占用字节） |
+| `trash.purge` | 彻底删除回收处里的单个会话（连同子孙，删前留用量底） |
+| `trash.clear` | 清空回收处里的所有会话（删前留用量底，报未能清理的项） |

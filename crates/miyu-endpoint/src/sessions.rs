@@ -40,6 +40,7 @@ mod peek;
 mod places;
 pub(crate) mod prefix;
 mod pressure;
+mod restore;
 mod setup;
 pub(crate) mod state;
 mod stopping;
