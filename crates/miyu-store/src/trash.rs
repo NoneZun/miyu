@@ -21,10 +21,12 @@ use miyu_kernel::time::Timestamp;
 
 use crate::durable::{create_dir, sync_all, sync_dir};
 
+mod manage;
 pub mod personas;
 use crate::journal::{self, Entry};
 use crate::root::DataRoot;
 use crate::usage;
+pub use manage::{RestoreError, TrashedSession, list, purge_one, restore};
 
 /// 回收处里每个会话目录下写着删的时刻的那个文件：一行，事件的时刻写法，例如 `2026-09-30T12:00:00.000Z`，加换行。
 pub const DELETED_AT: &str = "deleted_at";

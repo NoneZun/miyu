@@ -215,3 +215,99 @@ fn rescue_attachments_moves_files_back_without_overwriting_existing() {
         b"from-trash"
     );
 }
+
+/// 往目录里写一条最小合法的 `session.created` 事件（可选父会话），用于测试摘要与父子整组恢复/清理。
+fn write_created(dir: &std::path::Path, parent: Option<&SessionId>) {
+    let parent_field = match parent {
+        Some(id) => format!(r#","parent":"{}","depth":1"#, id.as_str()),
+        None => String::new(),
+    };
+    let line = format!(
+        "{{\"seq\":1,\"at\":\"2026-09-29T12:00:00.000Z\",\"kind\":\"session.created\",\"by\":{{\"kind\":\"person\"}},\"cause\":\"c1\",\"body\":{{\"venue\":\"local\",\"policy\":\"sha256:97f5f58cebf9e368ddcc668976ce5da07ceb80c7be52ac6d4edcf2ac8a639894\",\"permission\":{{\"level\":\"full\",\"read_only\":false}},\"oneshot\":false,\"cwd\":\"/tmp/work\",\"persona\":\"default\"{parent_field}}}}}\n"
+    );
+    fs::write(dir.join("000000000001.jsonl"), line).unwrap();
+}
+
+#[test]
+fn list_returns_trashed_sessions_sorted_newest_first_with_summary() {
+    let scratch = Scratch::new();
+    let root = root_in(&scratch);
+    assert!(list(&root).unwrap().is_empty(), "没有回收处返回空列表");
+
+    let older = trashed(&root, &session(1), "2026-09-29T12:00:00.000Z\n");
+    let newer = trashed(&root, &session(2), "2026-09-30T12:00:00.000Z\n");
+    write_created(&older, None);
+    write_created(&newer, Some(&session(1)));
+    let unreadable = trashed(&root, &session(3), "not-a-timestamp\n");
+    assert!(unreadable.exists());
+
+    let items = list(&root).unwrap();
+    assert_eq!(items.len(), 2, "读不出 deleted_at 的条目跳过");
+    assert_eq!(items[0].session, session(2));
+    assert_eq!(items[0].parent, Some(session(1)));
+    assert_eq!(items[0].cwd.as_deref(), Some("/tmp/work"));
+    assert_eq!(items[0].persona.as_deref(), Some("default"));
+    assert!(items[0].last_active.is_some());
+    assert!(items[0].bytes > 0);
+    assert_eq!(items[1].session, session(1));
+    assert_eq!(items[1].parent, None);
+}
+
+#[test]
+fn restore_moves_session_family_back_and_rejects_conflicts() {
+    let scratch = Scratch::new();
+    let root = root_in(&scratch);
+    let parent = session(1);
+    let child = session(2);
+    let parent_trash = trashed(&root, &parent, "2026-09-30T12:00:00.000Z\n");
+    let child_trash = trashed(&root, &child, "2026-09-30T12:00:00.000Z\n");
+    write_created(&parent_trash, None);
+    write_created(&child_trash, Some(&parent));
+
+    // 若子会话在 sessions/ 中已有同编号目录，整组拒绝且父子都留在回收处。
+    made(&root, &child);
+    assert!(matches!(
+        restore(&root, &parent),
+        Err(RestoreError::Conflict(id)) if id == child
+    ));
+    assert!(parent_trash.exists());
+    assert!(child_trash.exists());
+    fs::remove_dir_all(root.session_dir(&child)).unwrap();
+
+    // 无冲突时父子整组恢复，deleted_at 均被移除。
+    let restored = restore(&root, &parent).unwrap();
+    assert_eq!(restored, vec![parent.clone(), child.clone()]);
+    for id in [&parent, &child] {
+        let dir = root.session_dir(id);
+        assert!(dir.exists());
+        assert!(!dir.join(DELETED_AT).exists());
+        assert!(!root.trashed_sessions().join(id.as_str()).exists());
+    }
+
+    // 再次恢复不存在的条目返回 NotFound。
+    assert!(matches!(
+        restore(&root, &parent),
+        Err(RestoreError::NotFound)
+    ));
+}
+
+#[test]
+fn purge_one_removes_target_family_and_keeps_others() {
+    let scratch = Scratch::new();
+    let root = root_in(&scratch);
+    let parent = session(1);
+    let child = session(2);
+    let other = session(3);
+    let parent_dir = trashed(&root, &parent, "2026-09-29T12:00:00.000Z\n");
+    let child_dir = trashed(&root, &child, "2026-09-29T12:00:00.000Z\n");
+    let other_dir = trashed(&root, &other, "2026-09-30T12:00:00.000Z\n");
+    write_created(&parent_dir, None);
+    write_created(&child_dir, Some(&parent));
+
+    let removed = purge_one(&root, &parent, at(0)).unwrap();
+    assert_eq!(removed, vec![child, parent.clone()]);
+    assert!(!parent_dir.exists());
+    assert!(!child_dir.exists());
+    assert!(other_dir.exists());
+    assert!(purge_one(&root, &parent, at(0)).unwrap().is_empty());
+}

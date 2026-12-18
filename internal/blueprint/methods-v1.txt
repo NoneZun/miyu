@@ -181,6 +181,7 @@ session.quota
 session.recap
 session.redo
 session.respond
+session.restore
 session.retitle
 session.revert
 session.send
@@ -208,6 +209,9 @@ tool.after
 tool.call
 tool.cancel
 tool.guard
+trash.clear
+trash.list
+trash.purge
 usage.convert
 usage.query
 user.append
